@@ -20,15 +20,18 @@ from .utils import GlobalMemoryBuffer, is_torch_min_version
 
 logger = logging.getLogger(__name__)
 
-class SHARP_MODE (Enum):
-    DISABLE_NVLINK            = 0
+
+class SHARP_MODE(Enum):
+    DISABLE_NVLINK = 0
     DISABLE_NVLINK_WITH_SHARP = 1
 
-sharp_mode : SHARP_MODE = (
+
+sharp_mode: SHARP_MODE = (
     SHARP_MODE.DISABLE_NVLINK_WITH_SHARP
     if os.environ.get("QWEN_ENABLE_SHARP", "0") == "1"
     else SHARP_MODE.DISABLE_NVLINK
 )
+
 
 @contextmanager
 def temporary_environ(updates: Mapping[str, str]) -> Iterator[None]:
@@ -44,6 +47,7 @@ def temporary_environ(updates: Mapping[str, str]) -> Iterator[None]:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = old
+
 
 try:
     import einops
@@ -990,8 +994,27 @@ def initialize_model_parallel(
     # Therefore, dp-cp group, which potentially requires SHARP-enablement,
     # need to be created before all the other groups
     for ranks_with_cp in decoder_rank_generator.get_ranks("dp-cp"):
-        _dp_nccl_env_for_create_group = {
-        }
+        if sharp_mode == SHARP_MODE.DISABLE_NVLINK:
+            _dp_nccl_env_for_create_group = {
+                "NCCL_MNNVL_ENABLE": "0",
+                "NCCL_NVLS_ENABLE": "0",
+                "NCCL_P2P_DISABLE": "1",
+                "NCCL_SHMEM_DISABLE": "1",
+            }
+        else:
+            _dp_nccl_env_for_create_group = {
+                "NCCL_MNNVL_ENABLE": "0",
+                "NCCL_NVLS_ENABLE": "0",
+                "NCCL_P2P_DISABLE": "1",
+                "NCCL_SHMEM_DISABLE": "1",
+                "NCCL_COLLNET_ENABLE": "1",
+                "NCCL_ALGO": "collnetdirect",
+                "SHARP_COLL_ENABLE_MCAST": "0",
+                "SHARP_COLL_ENABLE_SAT": "1",
+                "SHARP_COLL_REDUCE_SCATTER_FRAG_SIZE": "131072",
+                # "SHARP_COLL_MAX_REDUCE_OST_DEPTH" : "31",
+            }
+
         with temporary_environ(_dp_nccl_env_for_create_group):
             group_with_cp = create_group(
                 ranks_with_cp,
@@ -1000,11 +1023,7 @@ def initialize_model_parallel(
                 group_desc="DATA_PARALLEL_GROUP_WITH_CP",
             )
             dummy = torch.ones(1, device=local_device, dtype=torch.float32)
-            torch.distributed.all_reduce(
-                dummy,
-                group=group_with_cp,
-                async_op=False,
-            )
+            torch.distributed.all_reduce(dummy, group=group_with_cp, async_op=False)
 
         if create_gloo_process_groups:
             group_with_cp_gloo = create_group(
@@ -1509,10 +1528,10 @@ def initialize_model_parallel(
                 "NCCL_SHMEM_DISABLE": "1",
                 "NCCL_COLLNET_ENABLE": "1",
                 "NCCL_ALGO": "collnetdirect",
-                "SHARP_COLL_ENABLE_MCAST" :"0", 
-                "SHARP_COLL_ENABLE_SAT"     :"1",
-                "SHARP_COLL_REDUCE_SCATTER_FRAG_SIZE" : "131072",
-                #"SHARP_COLL_MAX_REDUCE_OST_DEPTH" : "31",
+                "SHARP_COLL_ENABLE_MCAST": "0",
+                "SHARP_COLL_ENABLE_SAT": "1",
+                "SHARP_COLL_REDUCE_SCATTER_FRAG_SIZE": "131072",
+                # "SHARP_COLL_MAX_REDUCE_OST_DEPTH" : "31",
             }
 
         with temporary_environ(_dp_nccl_env_for_create_group):
@@ -1523,11 +1542,7 @@ def initialize_model_parallel(
                 group_desc="EXPERT_DATA_PARALLEL_GROUP",
             )
             dummy = torch.ones(1, device=local_device, dtype=torch.float32)
-            torch.distributed.all_reduce(
-                dummy,
-                group=group,
-                async_op=False,
-            )
+            torch.distributed.all_reduce(dummy, group=group, async_op=False)
         if create_gloo_process_groups:
             group_gloo = create_group(
                 ranks, backend="gloo", group_desc="EXPERT_DATA_PARALLEL_GROUP_GLOO"
@@ -1709,7 +1724,33 @@ def create_all_gather_groups(for_expert_parallelism=False, timeout=None, nccl_co
     world_size = torch.distributed.get_world_size()
 
     for ranks_with_cp in decoder_rank_gen.get_ranks('dp-cp'):
-        _dp_nccl_env_for_create_group = { }
+        if sharp_mode == SHARP_MODE.DISABLE_NVLINK:
+            _dp_nccl_env_for_create_group = {
+                "NCCL_MNNVL_ENABLE": "0",
+                "NCCL_NVLS_ENABLE": "0",
+                "NCCL_P2P_DISABLE": "1",
+                "NCCL_SHMEM_DISABLE": "1",
+            }
+        else:
+            _dp_nccl_env_for_create_group = {
+                "NCCL_MNNVL_ENABLE": "0",
+                "NCCL_NVLS_ENABLE": "0",
+                "NCCL_P2P_DISABLE": "1",
+                "NCCL_SHMEM_DISABLE": "1",
+                "NCCL_COLLNET_ENABLE": "1",
+                "NCCL_ALGO": "collnetdirect",
+                "SHARP_COLL_ENABLE_MCAST": "1",
+                "SHARP_COLL_ENABLE_SAT": "0",
+                "SHARP_COLL_JOB_REQUEST_MC": "1",
+                "SHARP_COLL_ALLGATHER_ALG": "5",
+                "SHARP_COLL_ALLGATHER_OFFSET_FALLBACK_TO_ALG4": "1",
+                "SHARP_COLL_MCAST_ALLGATHER_CHUNK_SIZE": "131072",
+                "SHARP_COLL_MCAST_ALLGATHER_NUM_POSTS": "1",
+                "SHARP_COLL_MCAST_ALLGATHER_CHUNK_PROGRESS_MODE": "1",
+                "SHARP_COLL_NUM_MCAST_TREES": "3",
+                # "SHARP_COLL_USE_DEVX" : "0",
+                # "SHARP_COLL_PLANE_MASK" : "15",
+            }
         with temporary_environ(_dp_nccl_env_for_create_group):
             group_with_cp_ag = create_group(
                 ranks_with_cp,
@@ -1717,11 +1758,10 @@ def create_all_gather_groups(for_expert_parallelism=False, timeout=None, nccl_co
                 pg_options=get_nccl_options('dp_cp', nccl_comm_cfgs or {}),
                 group_desc='DATA_PARALLEL_GROUP_WITH_CP_AG',
             )
-            dummy = torch.ones(1, device=local_device, dtype=torch.float32)
-            torch.distributed.all_reduce(
-                dummy,
-                group=group_with_cp_ag,
-                async_op=False,
+            dummy_input_ag = torch.ones(1, device=local_device)
+            dummy_output_ag = [torch.empty_like(dummy_input_ag) for _ in range(world_size)]
+            torch.distributed.all_gather(
+                dummy_output_ag, dummy_input_ag, group=group_with_cp_ag, async_op=False
             )
         if rank in ranks_with_cp:
             dp_cp_ag_group = group_with_cp_ag
@@ -1745,6 +1785,7 @@ def create_all_gather_groups(for_expert_parallelism=False, timeout=None, nccl_co
         )
 
         for expert_dp_ranks in expert_rank_gen.get_ranks('dp'):
+            _dp_nccl_env_for_create_group = {}
             if sharp_mode == SHARP_MODE.DISABLE_NVLINK:
                 _dp_nccl_env_for_create_group = {
                     "NCCL_MNNVL_ENABLE": "0",
@@ -1760,37 +1801,34 @@ def create_all_gather_groups(for_expert_parallelism=False, timeout=None, nccl_co
                     "NCCL_SHMEM_DISABLE": "1",
                     "NCCL_COLLNET_ENABLE": "1",
                     "NCCL_ALGO": "collnetdirect",
-                    "SHARP_COLL_ENABLE_MCAST" :"1", 
-                    "SHARP_COLL_ENABLE_SAT"     :"0",
-                    "SHARP_COLL_JOB_REQUEST_MC" : "1",
-                    "SHARP_COLL_ALLGATHER_ALG"  : "5",
-                    "SHARP_COLL_ALLGATHER_OFFSET_FALLBACK_TO_ALG4" : "1",
-                    "SHARP_COLL_MCAST_ALLGATHER_CHUNK_SIZE" : "131072",
-                    "SHARP_COLL_MCAST_ALLGATHER_NUM_POSTS" : "1",
-                    "SHARP_COLL_MCAST_ALLGATHER_CHUNK_PROGRESS_MODE" : "1",
-                    "SHARP_COLL_NUM_MCAST_TREES" : "6",
+                    "SHARP_COLL_ENABLE_MCAST": "1",
+                    "SHARP_COLL_ENABLE_SAT": "0",
+                    "SHARP_COLL_JOB_REQUEST_MC": "1",
+                    "SHARP_COLL_ALLGATHER_ALG": "5",
+                    "SHARP_COLL_ALLGATHER_OFFSET_FALLBACK_TO_ALG4": "1",
+                    "SHARP_COLL_MCAST_ALLGATHER_CHUNK_SIZE": "131072",
+                    "SHARP_COLL_MCAST_ALLGATHER_NUM_POSTS": "1",
+                    "SHARP_COLL_MCAST_ALLGATHER_CHUNK_PROGRESS_MODE": "1",
+                    "SHARP_COLL_NUM_MCAST_TREES": "3",
                     # "SHARP_COLL_USE_DEVX" : "0",
                     # "SHARP_COLL_PLANE_MASK" : "15",
                 }
 
             with temporary_environ(_dp_nccl_env_for_create_group):
                 expert_dp_ag = create_group(
-                        expert_dp_ranks,
-                        timeout=timeout,
-                        pg_options=get_nccl_options("ep_dp", nccl_comm_cfgs or {}),
-                        group_desc='EXPERT_DATA_PARALLEL_GROUP_AG',
-                    )
-                dummy_input_ag  = torch.ones(1, device=local_device)
+                    expert_dp_ranks,
+                    timeout=timeout,
+                    pg_options=get_nccl_options("ep_dp", nccl_comm_cfgs or {}),
+                    group_desc='EXPERT_DATA_PARALLEL_GROUP_AG',
+                )
+                dummy_input_ag = torch.ones(1, device=local_device)
                 dummy_output_ag = [torch.empty_like(dummy_input_ag) for _ in range(world_size)]
                 torch.distributed.all_gather(
-                    dummy_output_ag,
-                    dummy_input_ag,
-                    group=expert_dp_ag,
-                    async_op=False
-                ) 
+                    dummy_output_ag, dummy_input_ag, group=expert_dp_ag, async_op=False
+                )
             if rank in expert_dp_ranks:
                 expt_dp_ag_group = expert_dp_ag
-
+    print("SHENG-DEBUG: All-gather groups created successfully.", flush=True)
     return dp_cp_ag_group, expt_dp_ag_group
 
 
