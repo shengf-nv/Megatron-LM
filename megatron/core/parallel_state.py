@@ -1724,33 +1724,34 @@ def create_all_gather_groups(for_expert_parallelism=False, timeout=None, nccl_co
     world_size = torch.distributed.get_world_size()
 
     for ranks_with_cp in decoder_rank_gen.get_ranks('dp-cp'):
-        if sharp_mode == SHARP_MODE.DISABLE_NVLINK:
-            _dp_nccl_env_for_create_group = {
-                "NCCL_MNNVL_ENABLE": "0",
-                "NCCL_NVLS_ENABLE": "0",
-                "NCCL_P2P_DISABLE": "1",
-                "NCCL_SHMEM_DISABLE": "1",
-            }
-        else:
-            _dp_nccl_env_for_create_group = {
-                "NCCL_MNNVL_ENABLE": "0",
-                "NCCL_NVLS_ENABLE": "0",
-                "NCCL_P2P_DISABLE": "1",
-                "NCCL_SHMEM_DISABLE": "1",
-                "NCCL_COLLNET_ENABLE": "1",
-                "NCCL_ALGO": "collnetdirect",
-                "SHARP_COLL_ENABLE_MCAST": "1",
-                "SHARP_COLL_ENABLE_SAT": "0",
-                "SHARP_COLL_JOB_REQUEST_MC": "1",
-                "SHARP_COLL_ALLGATHER_ALG": "5",
-                "SHARP_COLL_ALLGATHER_OFFSET_FALLBACK_TO_ALG4": "1",
-                "SHARP_COLL_MCAST_ALLGATHER_CHUNK_SIZE": "131072",
-                "SHARP_COLL_MCAST_ALLGATHER_NUM_POSTS": "1",
-                "SHARP_COLL_MCAST_ALLGATHER_CHUNK_PROGRESS_MODE": "1",
-                "SHARP_COLL_NUM_MCAST_TREES": "3",
-                # "SHARP_COLL_USE_DEVX" : "0",
-                # "SHARP_COLL_PLANE_MASK" : "15",
-            }
+        _dp_nccl_env_for_create_group = { "NCCL_ALGO": "Ring",}
+        # if sharp_mode == SHARP_MODE.DISABLE_NVLINK:
+        #     _dp_nccl_env_for_create_group = {
+        #         "NCCL_MNNVL_ENABLE": "0",
+        #         "NCCL_NVLS_ENABLE": "0",
+        #         "NCCL_P2P_DISABLE": "1",
+        #         "NCCL_SHMEM_DISABLE": "1",
+        #     }
+        # else:
+        #     _dp_nccl_env_for_create_group = {
+        #         "NCCL_MNNVL_ENABLE": "0",
+        #         "NCCL_NVLS_ENABLE": "0",
+        #         "NCCL_P2P_DISABLE": "1",
+        #         "NCCL_SHMEM_DISABLE": "1",
+        #         "NCCL_COLLNET_ENABLE": "1",
+        #         "NCCL_ALGO": "collnetdirect",
+        #         "SHARP_COLL_ENABLE_MCAST": "1",
+        #         "SHARP_COLL_ENABLE_SAT": "0",
+        #         "SHARP_COLL_JOB_REQUEST_MC": "1",
+        #         "SHARP_COLL_ALLGATHER_ALG": "5",
+        #         "SHARP_COLL_ALLGATHER_OFFSET_FALLBACK_TO_ALG4": "1",
+        #         "SHARP_COLL_MCAST_ALLGATHER_CHUNK_SIZE": "131072",
+        #         "SHARP_COLL_MCAST_ALLGATHER_NUM_POSTS": "1",
+        #         "SHARP_COLL_MCAST_ALLGATHER_CHUNK_PROGRESS_MODE": "1",
+        #         "SHARP_COLL_NUM_MCAST_TREES": "3",
+        #         # "SHARP_COLL_USE_DEVX" : "0",
+        #         # "SHARP_COLL_PLANE_MASK" : "15",
+        #     }
         with temporary_environ(_dp_nccl_env_for_create_group):
             group_with_cp_ag = create_group(
                 ranks_with_cp,
@@ -1785,34 +1786,34 @@ def create_all_gather_groups(for_expert_parallelism=False, timeout=None, nccl_co
         )
 
         for expert_dp_ranks in expert_rank_gen.get_ranks('dp'):
-            _dp_nccl_env_for_create_group = {}
-            if sharp_mode == SHARP_MODE.DISABLE_NVLINK:
-                _dp_nccl_env_for_create_group = {
-                    "NCCL_MNNVL_ENABLE": "0",
-                    "NCCL_NVLS_ENABLE": "0",
-                    "NCCL_P2P_DISABLE": "1",
-                    "NCCL_SHMEM_DISABLE": "1",
-                }
-            else:
-                _dp_nccl_env_for_create_group = {
-                    "NCCL_MNNVL_ENABLE": "0",
-                    "NCCL_NVLS_ENABLE": "0",
-                    "NCCL_P2P_DISABLE": "1",
-                    "NCCL_SHMEM_DISABLE": "1",
-                    "NCCL_COLLNET_ENABLE": "1",
-                    "NCCL_ALGO": "collnetdirect",
-                    "SHARP_COLL_ENABLE_MCAST": "1",
-                    "SHARP_COLL_ENABLE_SAT": "0",
-                    "SHARP_COLL_JOB_REQUEST_MC": "1",
-                    "SHARP_COLL_ALLGATHER_ALG": "5",
-                    "SHARP_COLL_ALLGATHER_OFFSET_FALLBACK_TO_ALG4": "1",
-                    "SHARP_COLL_MCAST_ALLGATHER_CHUNK_SIZE": "131072",
-                    "SHARP_COLL_MCAST_ALLGATHER_NUM_POSTS": "1",
-                    "SHARP_COLL_MCAST_ALLGATHER_CHUNK_PROGRESS_MODE": "1",
-                    "SHARP_COLL_NUM_MCAST_TREES": "3",
-                    # "SHARP_COLL_USE_DEVX" : "0",
-                    # "SHARP_COLL_PLANE_MASK" : "15",
-                }
+            _dp_nccl_env_for_create_group = { "NCCL_ALGO": "Ring",}
+            # if sharp_mode == SHARP_MODE.DISABLE_NVLINK:
+            #     _dp_nccl_env_for_create_group = {
+            #         "NCCL_MNNVL_ENABLE": "0",
+            #         "NCCL_NVLS_ENABLE": "0",
+            #         "NCCL_P2P_DISABLE": "1",
+            #         "NCCL_SHMEM_DISABLE": "1",
+            #     }
+            # else:
+            #     _dp_nccl_env_for_create_group = {
+            #         "NCCL_MNNVL_ENABLE": "0",
+            #         "NCCL_NVLS_ENABLE": "0",
+            #         "NCCL_P2P_DISABLE": "1",
+            #         "NCCL_SHMEM_DISABLE": "1",
+            #         "NCCL_COLLNET_ENABLE": "1",
+            #         "NCCL_ALGO": "collnetdirect",
+            #         "SHARP_COLL_ENABLE_MCAST": "1",
+            #         "SHARP_COLL_ENABLE_SAT": "0",
+            #         "SHARP_COLL_JOB_REQUEST_MC": "1",
+            #         "SHARP_COLL_ALLGATHER_ALG": "5",
+            #         "SHARP_COLL_ALLGATHER_OFFSET_FALLBACK_TO_ALG4": "1",
+            #         "SHARP_COLL_MCAST_ALLGATHER_CHUNK_SIZE": "131072",
+            #         "SHARP_COLL_MCAST_ALLGATHER_NUM_POSTS": "1",
+            #         "SHARP_COLL_MCAST_ALLGATHER_CHUNK_PROGRESS_MODE": "1",
+            #         "SHARP_COLL_NUM_MCAST_TREES": "3",
+            #         # "SHARP_COLL_USE_DEVX" : "0",
+            #         # "SHARP_COLL_PLANE_MASK" : "15",
+            #     }
 
             with temporary_environ(_dp_nccl_env_for_create_group):
                 expert_dp_ag = create_group(

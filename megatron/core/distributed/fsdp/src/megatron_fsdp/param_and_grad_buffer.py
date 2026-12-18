@@ -61,6 +61,12 @@ from .utils import (
 logger = logging.getLogger(__name__)
 
 
+def _rank0_print(*args, **kwargs):
+    """Print only on global rank 0 (or when torch.distributed is not initialized)."""
+    if not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0:
+        print(*args, **kwargs)
+
+
 try:
     # Default to Megatron-LM FW.
     from megatron.core.distributed.distributed_data_parallel_config import (
@@ -2124,7 +2130,7 @@ class ParamAndGradBuffer:
             torch.distributed.barrier(async_op=False)
             log_single_rank(logger, logging.INFO, "Call Success with the global communicator group")
             if torch.distributed.get_rank() == 0:
-                print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: Call Success with the global communicator group", flush=True)
+                _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: Call Success with the global communicator group", flush=True)
 
         # If using nccl_ub, it returns a function that registers buffers to the NCCL memory pool
         # Buffer is registered to data_parallel_group and expert_data_parallel_group if it exists
@@ -3606,21 +3612,19 @@ class ParamAndGradBuffer:
                 if buf is None:
                     continue
                 shard = buf.get_shard_from_local_buffer()
-                print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before all_gather_into_tensor", flush=True)
                 all_gather_handler = torch.distributed.all_gather_into_tensor(
                     output_tensor=buf.data,
                     input_tensor=shard,
                     group=buf.data_parallel_group,
                     async_op=async_op,
                 )
-                print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after all_gather_into_tensor", flush=True)
                 if async_op:
                     all_gather_ops.append(all_gather_handler)
 
         for op in all_gather_ops:
             op.wait()
 
-    def reduce_scatter_gradients(self, async_op: bool = True):
+    def reduce_scatter_gradients(self, async_op: bool = False):
         """Reduce scatter the gradients.
         Args:
             async_op (bool, optional): Whether to do the all-reduce
@@ -3642,7 +3646,7 @@ class ParamAndGradBuffer:
             if self.ddp_config.check_for_nan_in_grad:
                 _check_nan_in_grad(gbuf.data)
             reduce_op = gradient_reduce_preprocessing(gbuf.data, scaling_factor, self.ddp_config)
-            print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before reduce_scatter_tensor", flush=True)
+            _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before reduce_scatter_tensor", flush=True)
             reduce_scatter_handler = torch.distributed.reduce_scatter_tensor(
                 output=gbuf.get_shard_from_local_buffer(),
                 input=gbuf.data,
@@ -3650,7 +3654,7 @@ class ParamAndGradBuffer:
                 group=g.main_grad_buffer.data_parallel_group,
                 async_op=async_op,
             )
-            print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after reduce_scatter_tensor", flush=True)
+            _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after reduce_scatter_tensor", flush=True)
 
             if async_op:
                 reduce_scatter_ops.append(reduce_scatter_handler)
@@ -3684,11 +3688,11 @@ class ParamAndGradBuffer:
             if self.ddp_config.check_for_nan_in_grad:
                 _check_nan_in_grad(gbuf.data)
             reduce_op = gradient_reduce_preprocessing(gbuf.data, scaling_factor, self.ddp_config)
-            print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before all_reduce", flush=True)
+            _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before all_reduce", flush=True)
             all_reduce_handler = torch.distributed.all_reduce(
                 gbuf.data, op=reduce_op, group=gbuf.data_parallel_group, async_op=async_op
             )
-            print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after all_reduce", flush=True)
+            _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after all_reduce", flush=True)
             if async_op:
                 all_reduce_ops.append(all_reduce_handler)
 
@@ -4091,11 +4095,11 @@ class GradReducePipeline:
                     # Reduce-scatter or all-reduce the unsharded gradient.
                     if ddp_config.data_parallel_sharding_strategy == "no_shard":
                         # All-reduce un-sharded gradients from every rank.
-                        print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before all_reduce", flush=True)
+                        _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before all_reduce", flush=True)
                         torch.distributed.all_reduce(
                             unreduced_grad, op=reduce_op, group=gbuf.data_parallel_group
                         )
-                        print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after all_reduce", flush=True)
+                        _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after all_reduce", flush=True)
                         if custom_grad_comm_dtype:
                             # Reduction used a temporary communication buffer.
                             grad_accum_closure.append(
@@ -4107,14 +4111,15 @@ class GradReducePipeline:
                         grad_shard = gbuf.get_shard_from_bucket(unreduced_grad_bucket)
 
                         # Execute the reduce-scatter collective.
-                        print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before reduce_scatter_tensor", flush=True)
+                        _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before reduce_scatter_tensor", flush=True)
                         torch.distributed.reduce_scatter_tensor(
                             output=grad_shard,
                             input=unreduced_grad,
                             op=reduce_op,
                             group=gbuf.data_parallel_group,
+                            async_op=False
                         )
-                        print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after reduce_scatter_tensor", flush=True)
+                        _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after reduce_scatter_tensor", flush=True)
 
                         # Track closure tasks to accumulate the reduced gradient shard.
                         # NOTE: If the gradient buffer is unsharded and no communication
@@ -4210,25 +4215,25 @@ class GradReducePipeline:
                                 output_buffer = main_grad_shard
                             # Reduce-scatter the FSDP gradient buffer shard further
                             # into the (DP-Outer, DP-Shard) gradient shard.
-                            print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before reduce_scatter_tensor", flush=True)
+                            _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before reduce_scatter_tensor", flush=True)
                             torch.distributed.reduce_scatter_tensor(
                                 output=output_buffer,
                                 input=unreduced_grad,
                                 op=reduce_op,
                                 group=outer_fsdp_group,
                             )
-                            print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after reduce_scatter_tensor", flush=True)
+                            _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after reduce_scatter_tensor", flush=True)
                             if custom_grad_comm_dtype:
                                 # Reduce-scatter output was a temporary communication buffer.
                                 grad_accum_closure.append((main_grad_shard, output_buffer))
                         else:  # HSDP -> main_grad_buffer = (DP-Shard,)
                             # No DP-Outer sharding, so all-reduce FSDP gradients across DP-Outer.
                             # All FSDP buffers will have reduced un-sharded or sharded gradients.
-                            print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before all_reduce", flush=True)
+                            _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before all_reduce", flush=True)
                             torch.distributed.all_reduce(
                                 unreduced_grad, group=outer_fsdp_group, op=reduce_op
                             )
-                            print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after all_reduce", flush=True)
+                            _rank0_print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after all_reduce", flush=True)
                             if custom_grad_comm_dtype:
                                 # Reduction used a temporary communication buffer.
                                 grad_accum_closure.append((main_grad_buffer.data, unreduced_grad))
@@ -4537,7 +4542,6 @@ class AllGatherPipeline:
                     inner_dp_wbuf = self.get_fsdp_buffer(bucket_id, bwd=bwd)
                     shard_size = inner_dp_wbuf.data_size // outer_fsdp_group.size()
                     rank = outer_fsdp_group.rank()
-                    print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before all_gather_into_tensor", flush=True)
                     torch.distributed.all_gather_into_tensor(
                         output_tensor=inner_dp_wbuf.data,
                         input_tensor=inner_dp_wbuf.data[
@@ -4545,7 +4549,6 @@ class AllGatherPipeline:
                         ],
                         group=outer_fsdp_group,
                     )
-                    print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after all_gather_into_tensor", flush=True)
             if record_ready_event:
                 ready_event = torch.cuda.Event()
                 ready_event.record(outer_stream)
@@ -4830,14 +4833,12 @@ class AllGatherPipeline:
 
         # All-gather the module weights in each buffer shard into the allocated bucket.
         # Now each rank will have a copy of this FSDP unit module's weights.
-        print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: before all_gather_into_tensor", flush=True)
         param_gather_event = torch.distributed.all_gather_into_tensor(
             output_tensor=bucket.data,
             input_tensor=wbuf.get_shard_from_local_buffer(),
             group=wbuf.data_parallel_group,
             async_op=True,
         )
-        print(f"SHENG DEBUG [line {inspect.currentframe().f_lineno}]: after all_gather_into_tensor", flush=True)
 
         def get_closure(bucket_id, bwd):
             @torch.no_grad()
